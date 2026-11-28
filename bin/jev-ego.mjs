@@ -10,7 +10,7 @@ import { startFixtureServer } from "../scripts/serve-fixture.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist", "jev-ego.mjs");
-const ONESHOT = new Set(["flights", "smoke", "probe"]);
+const ONESHOT = new Set(["flights", "smoke", "probe", "check"]);
 const DAEMON = new Set(["observe", "act", "suggest", "step", "goto", "spaces", "stop"]);
 
 function applyEnvFile(path) {
@@ -51,6 +51,7 @@ One-shot:
   jev-ego flights [--keep-open] [--output DIR] [--profile ID]
   jev-ego smoke [--keep-open] [--output DIR] [--profile ID]
   jev-ego probe [--url URL] [--output DIR] [--profile ID]
+  jev-ego check [--profile ID]    coverage fixture cases, no model calls
 
 Agent stepper:
   jev-ego serve --url URL [--goal TEXT] [--profile ID]
@@ -378,6 +379,10 @@ try {
     fixture = await startFixtureServer();
     parsed.fixtureUrl = fixture.url;
     parsed.outputDir = parsed.outputDir ?? resolve("artifacts/smoke/latest");
+  }
+  if (parsed.command === "check") {
+    fixture = await startFixtureServer(0, "/coverage.html");
+    parsed.fixtureUrl = fixture.url;
   }
   if (parsed.command === "flights" && !parsed.outputDir) {
     parsed.outputDir = resolve("artifacts/flights/latest");

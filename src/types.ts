@@ -205,7 +205,7 @@ export interface AgentState {
   record: boolean;
 }
 
-export type JevCommand = "run" | "flights" | "smoke" | "probe" | "serve";
+export type JevCommand = "run" | "flights" | "smoke" | "probe" | "check" | "serve";
 
 export interface JevArgs {
   command: JevCommand;

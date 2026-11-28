@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { Agent } from "./agent.js";
 import { EgoBrowser } from "./browser.js";
+import { runCheck } from "./check.js";
 import { loadEnvFile } from "./env.js";
 import { formatHandoff, formatTable } from "./format.js";
 import { DAEMON_GATE, parseGate } from "./loop.js";
@@ -170,6 +171,16 @@ async function command(name: JevCommand): Promise<void> {
       console.log(JSON.stringify(summary, null, 2));
       console.log(formatTable(agent.snapshot()));
       await browser.close(options.keepOpen);
+      return;
+    }
+    case "check": {
+      const url = options.fixtureUrl;
+      if (!url) {
+        throw new Error("check requires a fixture URL from the launcher");
+      }
+      if (!(await runCheck(url, profileId(options.profileId)))) {
+        process.exitCode = 1;
+      }
       return;
     }
     case "smoke": {
