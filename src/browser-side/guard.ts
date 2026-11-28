@@ -14,55 +14,64 @@ export const GUARD_FN = `(payload) => {
     return JSON.stringify(state && state.marker) === JSON.stringify(expected.marker);
   };
   if (!isFresh()) return { status: "stale" };
-  if (action.kind === "wait") return { status: "ok" };
+  if (action.kind === "wait") return { status: "ok", before: cache.probe() };
+  const watch = () => {
+    if (cache.unwatch) cache.unwatch();
+    const schedule = window.setTimeout;
+    const wrapped = function (handler, delay, ...rest) {
+      const ms = Number(delay) || 0;
+      if (ms > 0 && ms <= 300) cache.due = Math.max(cache.due, performance.now() + ms);
+      return schedule(handler, delay, ...rest);
+    };
+    const restore = () => {
+      if (window.setTimeout === wrapped) window.setTimeout = schedule;
+      if (cache.unwatch === restore) cache.unwatch = null;
+    };
+    cache.unwatch = restore;
+    cache.acted = performance.now();
+    cache.due = 0;
+    schedule(restore, 300);
+    window.setTimeout = wrapped;
+    return cache.probe();
+  };
   if (action.kind === "scroll") {
+    const before = watch();
     window.scrollBy(0, action.delta || 0);
-    return { status: "ok" };
+    return { status: "ok", before };
   }
   if (typeof action.node !== "number") return { status: "stale" };
   const e = cache.nodes.get(action.node);
-  if (!e || !e.isConnected || e.matches(":disabled") || e.closest('[aria-disabled="true"],[inert]') ||
-      !e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
-    return { status: "blocked" };
-  }
+  if (!e || !e.isConnected || e.matches(":disabled")) return { status: "blocked" };
   if (action.kind === "fill" && (e.readOnly || e.getAttribute("aria-readonly") === "true")) {
     return { status: "blocked" };
   }
-  const r = e.getBoundingClientRect();
-  const x = r.x + r.width / 2;
-  const y = r.y + r.height / 2;
-  if (!r.width || !r.height || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
-    return { status: "blocked" };
-  }
-  if (!e.contains(document.elementFromPoint(x, y))) return { status: "blocked" };
+  const at = cache.point(e);
+  if (!at || !at.target) return { status: "blocked", cover: at ? cache.describe(at.cover) : null };
   if (action.kind === "select") {
     if (e.tagName !== "SELECT" || !Array.from(e.options).some((o) => o.value === action.value &&
         !o.disabled && !o.closest("optgroup[disabled]"))) {
       return { status: "blocked" };
     }
+    const before = watch();
     e.value = action.value;
     e.dispatchEvent(new Event("input", { bubbles: true }));
     e.dispatchEvent(new Event("change", { bubbles: true }));
-    return { status: "ok", x, y, selected: true };
+    return { status: "ok", before };
   }
-  const down = {
-    bubbles: true,
-    cancelable: true,
-    view: window,
-    clientX: x,
-    clientY: y,
-    button: 0,
-    buttons: 1,
-    pointerId: 1,
-    pointerType: "mouse",
-    isPrimary: true,
-  };
-  e.focus({ preventScroll: true });
-  e.dispatchEvent(new PointerEvent("pointerdown", down));
-  e.dispatchEvent(new MouseEvent("mousedown", down));
-  const up = { ...down, buttons: 0 };
-  e.dispatchEvent(new PointerEvent("pointerup", up));
-  e.dispatchEvent(new MouseEvent("mouseup", up));
-  e.dispatchEvent(new MouseEvent("click", up));
-  return { status: "ok", x, y };
+  if (action.kind === "fill" && cache.dated(e)) {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    const old = e.value;
+    set.call(e, payload.text);
+    if (e.value !== payload.text) {
+      set.call(e, old);
+      return { status: "invalid" };
+    }
+    const before = watch();
+    e.dispatchEvent(new Event("input", { bubbles: true }));
+    e.dispatchEvent(new Event("change", { bubbles: true }));
+    return { status: "ok", typed: true, before };
+  }
+  const before = watch();
+  if (action.kind === "fill") e.focus({ preventScroll: true });
+  return { status: "ok", x: at.x, y: at.y, before };
 }`;

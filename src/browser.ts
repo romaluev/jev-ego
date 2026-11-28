@@ -5,7 +5,7 @@ import { GUARD_FN } from "./browser-side/guard.js";
 import { SETTLE_FN } from "./browser-side/settle.js";
 import { assertNever } from "./assert.js";
 import { listProfiles, openTaskSpace, type EgoPage, type EgoTaskSpace } from "./ego-runtime.js";
-import type { Action, BrowserLike, CdpResult, PageState } from "./types.js";
+import type { Action, BrowserLike, CdpResult, PageState, Probe } from "./types.js";
 
 const VIEWPORT = { width: 1120, height: 780, deviceScaleFactor: 1, mobile: false } as const;
 const MARKER = `(() => { const state=${SNAPSHOT}; return state && state.marker ? state.marker : null; })()`;
@@ -14,12 +14,17 @@ export class StalePage extends Error {
   override name = "StalePage";
 }
 
+export class Refused extends StalePage {
+  override name = "Refused";
+}
+
 export class DropdownInterrupted extends Error {
   override name = "DropdownInterrupted";
 }
 
 export function fingerprint(state: Pick<PageState, "url" | "text" | "actions" | "scroll">): string {
-  const content = { actions: state.actions, scroll: state.scroll, text: state.text, url: state.url };
+  const actions = state.actions.map(({ rect: _rect, ...action }) => action);
+  const content = { actions, scroll: state.scroll, text: state.text, url: state.url };
   return createHash("sha256").update(stableStringify(content)).digest("hex");
 }
 
@@ -49,9 +54,10 @@ export function observeExpression(afterInput: Action | null = null): { expressio
   };
 }
 
-export function guardExpression(action: Action, page: PageState): string {
+export function guardExpression(action: Action, page: PageState, text?: string | null): string {
   return `(${withSnapshot(GUARD_FN)})(${JSON.stringify({
     action,
+    text: text ?? null,
     expected: {
       pageKey: page.page_key,
       guards: page.guards ?? {},
@@ -94,35 +100,18 @@ export async function observeWithCdp(
 export async function actWithCdp(
   cdp: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
   action: Action,
+  page: PageState,
   text?: string | null,
-): Promise<{ executed: string }> {
-  switch (action.kind) {
-    case "wait":
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      return { executed: action.id };
-    case "scroll":
-    case "click":
-    case "fill":
-    case "select":
-      break;
-    default:
-      return assertNever(action.kind, "action kind");
+): Promise<{ executed: string; before?: Probe }> {
+  if (action.kind === "fill" && typeof text !== "string") {
+    throw new Error("TYPE_TEXT needs a generated value; nothing typed.");
   }
-
   const response = asCdpResult(
     await cdp("Runtime.evaluate", {
-      expression: guardExpression(action, {
-        url: "",
-        title: "",
-        text: "",
-        scroll: { y: 0 },
-        actions: [],
-        fingerprint: "",
-      }),
+      expression: guardExpression(action, page, text),
       returnByValue: true,
     }),
   );
-
   if (action.kind === "select" && (response.exceptionDetails || response.result?.value === undefined)) {
     throw new DropdownInterrupted(
       response.exceptionDetails
@@ -133,30 +122,67 @@ export async function actWithCdp(
   if (response.exceptionDetails) {
     throw new StalePage("Document changed during evaluation");
   }
-
-  const resolved = response.result?.value as { status?: string; x?: number; y?: number } | undefined;
+  const resolved = response.result?.value as
+    | { status?: string; typed?: boolean; cover?: string | null; before?: Probe; x?: number; y?: number }
+    | undefined;
   if (!resolved || resolved.status === "stale") {
     throw new StalePage("Page changed since this decision. Observe again.");
   }
+  if (resolved.status === "invalid") {
+    throw new Error("Native date and time fields take ISO values such as 2026-12-24 or 14:30; nothing typed.");
+  }
   if (resolved.status === "blocked") {
     if (action.kind === "select") {
-      throw new DropdownInterrupted("Dropdown execution was not confirmed; inspect before retrying.");
+      throw new Refused(
+        resolved.cover
+          ? `Dropdown is covered by ${resolved.cover}; nothing was selected.`
+          : "Dropdown or option is unavailable; nothing was selected.",
+      );
     }
-    throw new StalePage("Target changed or is covered. Observe again.");
+    throw new Refused(
+      resolved.cover
+        ? `Target is covered by ${resolved.cover}; nothing was executed. Observe again.`
+        : "Target changed or is hidden. Observe again.",
+    );
   }
-  if (action.kind === "fill") {
-    await typeWithCdp(cdp, text);
+  switch (action.kind) {
+    case "wait":
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      break;
+    case "click":
+      await pressWithCdp(cdp, resolved);
+      break;
+    case "fill":
+      if (!resolved.typed && typeof text === "string") {
+        await pressWithCdp(cdp, resolved);
+        await typeWithCdp(cdp, text);
+      }
+      break;
+    case "scroll":
+    case "select":
+      break;
+    default:
+      return assertNever(action.kind, "action kind");
   }
-  return { executed: action.id };
+  return { executed: action.id, before: resolved.before };
+}
+
+async function pressWithCdp(
+  cdp: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
+  point: { x?: number; y?: number },
+): Promise<void> {
+  const { x, y } = point;
+  if (typeof x !== "number" || typeof y !== "number") {
+    throw new Error("The guard returned no click point; nothing was pressed.");
+  }
+  await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+  await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
 }
 
 async function typeWithCdp(
   cdp: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
-  text?: string | null,
+  text: string,
 ): Promise<void> {
-  if (typeof text !== "string") {
-    throw new Error("TYPE_TEXT needs a generated value; nothing typed.");
-  }
   const modifiers = process.platform === "darwin" ? 4 : 2;
   await cdp("Input.dispatchKeyEvent", {
     type: "keyDown",
@@ -250,56 +276,10 @@ export class EgoBrowser implements BrowserLike {
     return JSON.stringify(marker) === JSON.stringify(page.marker);
   }
 
-  async act(action: Action, page: PageState, text?: string | null): Promise<{ executed: string }> {
-    if (action.kind === "wait") {
-      if (!(await this.fresh(page, action))) {
-        throw new StalePage("Page changed since this decision. Observe again.");
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      this.afterInput = null;
-      return { executed: action.id };
-    }
-
-    const response = asCdpResult(
-      await this.cdp("Runtime.evaluate", {
-        expression: guardExpression(action, page),
-        returnByValue: true,
-      }),
-    );
-    if (action.kind === "select" && (response.exceptionDetails || response.result?.value === undefined)) {
-      throw new DropdownInterrupted(
-        response.exceptionDetails
-          ? "Dropdown execution was interrupted; inspect before retrying."
-          : "Dropdown execution was not confirmed; inspect before retrying.",
-      );
-    }
-    if (response.exceptionDetails) {
-      throw new StalePage("Document changed during evaluation");
-    }
-    const resolved = response.result?.value as { status?: string; x?: number; y?: number } | undefined;
-    if (!resolved || resolved.status === "stale") {
-      throw new StalePage("Page changed since this decision. Observe again.");
-    }
-    if (resolved.status === "blocked") {
-      if (action.kind === "select") {
-        throw new DropdownInterrupted("Dropdown execution was not confirmed; inspect before retrying.");
-      }
-      throw new StalePage("Target changed or is covered. Observe again.");
-    }
-
-    switch (action.kind) {
-      case "scroll":
-      case "select":
-      case "click":
-        break;
-      case "fill":
-        await typeWithCdp((method, params) => this.cdp(method, params), text);
-        break;
-      default:
-        return assertNever(action.kind, "action kind");
-    }
-    this.afterInput = action;
-    return { executed: action.id };
+  async act(action: Action, page: PageState, text?: string | null): Promise<{ executed: string; before?: Probe }> {
+    const result = await actWithCdp((method, params) => this.cdp(method, params), action, page, text);
+    this.afterInput = action.kind === "wait" ? null : action;
+    return result;
   }
 
   async close(keepOpen = false): Promise<void> {

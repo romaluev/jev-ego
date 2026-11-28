@@ -42,6 +42,7 @@ export interface PageState {
   page_key?: unknown;
   guards?: Record<string, unknown>;
   omitted_actions?: number;
+  probe?: Probe;
   screenshot?: string;
 }
 
@@ -80,6 +81,13 @@ export interface Decision {
 }
 
 export type HistorySource = "jev" | "agent";
+
+export interface Probe {
+  url: string;
+  doc: number;
+  changes: number;
+  scroll: number;
+}
 
 export interface HistoryEntry {
   step: number;
@@ -152,7 +160,7 @@ export interface BrowserPort {
 export interface BrowserLike {
   observe(options?: { screenshot?: boolean }): Promise<PageState>;
   fresh(page: PageState, action?: Action | null): Promise<boolean>;
-  act(action: Action, page: PageState, text?: string | null): Promise<{ executed: string }>;
+  act(action: Action, page: PageState, text?: string | null): Promise<{ executed: string; before?: Probe }>;
   close(keepOpen?: boolean): Promise<void>;
   evaluate?(expression: string): Promise<unknown>;
   goto?(url: string): Promise<void>;

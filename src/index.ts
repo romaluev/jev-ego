@@ -1,5 +1,5 @@
 export { Agent } from "./agent.js";
-export { DropdownInterrupted, EgoBrowser, fingerprint, StalePage } from "./browser.js";
+export { DropdownInterrupted, EgoBrowser, fingerprint, Refused, StalePage } from "./browser.js";
 export { rankDirections } from "./directions.js";
 export { actionSpace, choose, resolveAction, validateChoice } from "./model.js";
 export { Session } from "./session.js";
