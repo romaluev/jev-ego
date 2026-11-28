@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { Agent } from "./agent.js";
 import { EgoBrowser } from "./browser.js";
 import { loadEnvFile } from "./env.js";
-import { formatTable } from "./format.js";
+import { formatHandoff, formatTable } from "./format.js";
+import { DAEMON_GATE, parseGate } from "./loop.js";
 import { startDaemon } from "./server.js";
 import { Session } from "./session.js";
 import type { AgentSnapshot, JevArgs, JevCommand } from "./types.js";
@@ -50,6 +51,7 @@ async function runAgent(input: {
   goal: string;
   keepOpen?: boolean;
   outputDir?: string;
+  gate?: number;
 }): Promise<{ session: Session; last: AgentSnapshot }> {
   if (!process.env.TYPESAFE_API_KEY) {
     throw new Error("TYPESAFE_API_KEY is required; no action executed.");
@@ -58,6 +60,7 @@ async function runAgent(input: {
     url: input.url,
     goal: input.goal,
     profileId: profileId(args().profileId),
+    gate: input.gate ?? 0,
   });
   let last = session.observe();
   try {
@@ -65,6 +68,11 @@ async function runAgent(input: {
     await persist(input.outputDir, "state.json", last);
     for (const entry of last.history) {
       console.log(`${entry.elapsed_ms} ms  ${entry.step} actions  ${last.status}  ${entry.action}`);
+    }
+    if (last.handoff) {
+      console.error(formatHandoff(last.handoff));
+      console.error(`Inspect spaceId=${session.browser.spaceId}; task space was not finished.`);
+      process.exitCode = 1;
     }
   } catch (error) {
     await persist(input.outputDir, "state.json", { ...session.observe(), error: String(error) });
@@ -86,6 +94,7 @@ async function command(name: JevCommand): Promise<void> {
         url,
         goal,
         profileId: profileId(options.profileId),
+        gate: parseGate(process.env.JEV_GATE, DAEMON_GATE),
       });
       const listening = await startDaemon(session, {
         registryDir: options.registryDir,
@@ -112,8 +121,12 @@ async function command(name: JevCommand): Promise<void> {
         goal: goals.join("\n"),
         keepOpen: options.keepOpen,
         outputDir: options.traceDir,
+        gate: parseGate(options.gate, 0),
       });
       console.log(last.page.url);
+      if (last.handoff) {
+        return;
+      }
       await session.stop(options.keepOpen);
       return;
     }

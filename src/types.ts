@@ -12,7 +12,7 @@ export type Operation =
 
 export type CommandName = "tick" | "predict" | "act";
 
-export type AgentStatus = "ready" | "predicted" | "done" | "blocked";
+export type AgentStatus = "ready" | "predicted" | "handoff" | "done" | "blocked";
 
 export interface Action {
   id: string;
@@ -43,6 +43,7 @@ export interface PageState {
   guards?: Record<string, unknown>;
   omitted_actions?: number;
   probe?: Probe;
+  added?: string[];
   screenshot?: string;
 }
 
@@ -78,9 +79,12 @@ export interface Decision {
   usage: Record<string, unknown>;
   latency_ms: number;
   request?: unknown;
+  withheld?: string[];
 }
 
 export type HistorySource = "jev" | "agent";
+
+export type Outcome = "navigated" | "changed" | "unchanged";
 
 export interface Probe {
   url: string;
@@ -103,12 +107,27 @@ export interface HistoryEntry {
   operation: string;
   target: string | null;
   page_changed: boolean | null;
+  outcome: Outcome | null;
+  fingerprint: string;
   url: string;
   usage: Record<string, unknown>;
   executed_ms: number;
   elapsed_ms: number;
   source: HistorySource;
 }
+
+export interface Refusal {
+  fingerprint: string;
+  choice: string;
+  reason: string;
+}
+
+export type HandoffReason =
+  | { reason: "low_confidence"; certainty: number; gate: number }
+  | { reason: "missing_text"; field: string; target: string | null }
+  | { reason: "exhausted" };
+
+export type Handoff = HandoffReason & { directions: Direction[] };
 
 export interface Direction {
   operation: string;
@@ -140,7 +159,7 @@ export interface TextHelper {
 
 export interface FieldContext {
   goal: string;
-  field: { label?: string; role?: string; value?: string };
+  field: { index?: string; label?: string; role?: string; value?: string };
   page: { title: string; text: string };
   recent_actions: Array<{ action?: string; text?: string | null }>;
 }
@@ -174,11 +193,13 @@ export interface AgentState {
   page: PageState;
   decision: Decision | null;
   history: HistoryEntry[];
+  refusals: Refusal[];
   status: AgentStatus;
+  handoff: Handoff | null;
   plan: string[];
   plan_index: number;
   decisions: Array<Decision & { fingerprint: string; elapsed_ms: number }>;
-  text_calls: Array<TextHelper & { field: string; value: string }>;
+  text_calls: Array<TextHelper & { field: string; value: string | null }>;
   elapsed_ms: number;
   started_at: number | null;
   record: boolean;
@@ -198,6 +219,7 @@ export interface JevArgs {
   registryDir?: string;
   serveToken?: string;
   envPath?: string;
+  gate?: number;
 }
 
 export interface AgentSnapshot {
@@ -205,7 +227,9 @@ export interface AgentSnapshot {
   page: PageState;
   decision: Decision | null;
   history: HistoryEntry[];
+  refusals: Refusal[];
   status: AgentStatus;
+  handoff: Handoff | null;
   plan: string[];
   plan_index: number;
   decisions: AgentState["decisions"];

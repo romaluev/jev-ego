@@ -34,8 +34,10 @@ export function actionSpace(actions: Action[]): [
   ElementRow[],
   Record<string, Record<string, Action>>,
   Record<string, Action>,
+  number[],
 ] {
   const elements: ElementRow[] = [];
+  const nodes: number[] = [];
   const indices = new Map<number, string>();
   const targets: Record<string, Record<string, Action>> = {};
   const controls: Record<string, Action> = {};
@@ -67,6 +69,7 @@ export function actionSpace(actions: Action[]): [
         element.options = [];
       }
       elements.push(element);
+      nodes.push(node);
     }
     const index = indices.get(node);
     if (!index) {
@@ -89,7 +92,22 @@ export function actionSpace(actions: Action[]): [
     }
     group[target] = action;
   }
-  return [elements, targets, controls];
+  return [elements, targets, controls, nodes];
+}
+
+export function offer(
+  actions: Action[],
+  withheld: ReadonlySet<string>,
+): [ElementRow[], Record<string, Record<string, Action>>, Record<string, Action>] {
+  const [elements, targets, controls] = actionSpace(actions);
+  const keep = (group: Record<string, Action>) =>
+    Object.fromEntries(Object.entries(group).filter(([, action]) => !withheld.has(action.id)));
+  const offered = Object.fromEntries(
+    Object.entries(targets)
+      .map(([operation, group]) => [operation, keep(group)] as const)
+      .filter(([, group]) => Object.keys(group).length > 0),
+  );
+  return [elements, offered, keep(controls)];
 }
 
 export function resolveAction(actions: Action[], operation: string, target?: string): Action {
@@ -115,8 +133,13 @@ export function resolveAction(actions: Action[], operation: string, target?: str
   return action;
 }
 
-export async function choose(state: PageState, goal: string, history: Array<{ action?: string; kind?: string; text?: string | null; page_changed?: boolean | null }>): Promise<Decision> {
-  const [elements, targets, controls] = actionSpace(state.actions);
+export async function choose(
+  state: PageState,
+  goal: string,
+  history: Array<{ action?: string; kind?: string; text?: string | null; page_changed?: boolean | null }>,
+  withheld: ReadonlySet<string> = new Set(),
+): Promise<Decision> {
+  const [elements, targets, controls] = offer(state.actions, withheld);
   const labels: Record<string, string> = {
     CLICK: "Click an element, button, menu option, autocomplete suggestion, or calendar day.",
     TYPE_TEXT: "Enter or replace text in an editable field. A small LLM will supply the value from the goal.",
@@ -216,5 +239,6 @@ export async function choose(state: PageState, goal: string, history: Array<{ ac
     usage: result.usage ?? {},
     latency_ms: Math.round(performance.now() - started),
     request: body,
+    withheld: [...withheld],
   };
 }

@@ -47,7 +47,7 @@ function printHelp() {
   console.log(`jev-ego — Jev Ultrafast on ego lite
 
 One-shot:
-  jev-ego run --url URL --goal TEXT [--keep-open] [--trace DIR] [--profile ID]
+  jev-ego run --url URL --goal TEXT [--gate P] [--keep-open] [--trace DIR] [--profile ID]
   jev-ego flights [--keep-open] [--output DIR] [--profile ID]
   jev-ego smoke [--keep-open] [--output DIR] [--profile ID]
   jev-ego probe [--url URL] [--output DIR] [--profile ID]
@@ -57,11 +57,17 @@ Agent stepper:
   jev-ego observe [--full] [--space N] [--json]
   jev-ego act OP [TARGET] [TEXT] [--space N] [--json]
   jev-ego suggest [--goal TEXT] [--top K] [--space N] [--json]
-  jev-ego step [--goal TEXT] [--space N] [--json]
-  jev-ego run --goal TEXT --max-steps K [--space N] [--json]
+  jev-ego step [--goal TEXT] [--gate P] [--space N] [--json]
+  jev-ego run --goal TEXT --max-steps K [--gate P] [--space N] [--json]
   jev-ego goto URL [--space N] [--json]
   jev-ego spaces
   jev-ego stop [--keep-open] [--space N]
+
+Gate: a Jev decision whose certainty, min(P(operation), P(target)), is below
+P executes nothing; status becomes handoff with a reason and ranked directions.
+DONE and BLOCKED are gated too. An agent act returns the status to ready.
+The daemon default is 0.7 (JEV_GATE overrides it at serve time); one-shot runs
+default to 0. A one-shot run that ends in handoff exits 1. Untuned starting value.
 
 Requires ego-browser on PATH and a built bundle (pnpm build).
 `);
@@ -87,7 +93,7 @@ function parseArgs(argv) {
     printHelp();
     process.exit(command ? 0 : 1);
   }
-  const known = new Set(["run", "flights", "smoke", "probe", "serve", ...DAEMON]);
+  const known = new Set(["run", ...ONESHOT, "serve", ...DAEMON]);
   if (!known.has(command)) {
     console.error(`Unknown command: ${command}`);
     printHelp();
@@ -131,6 +137,14 @@ function parseArgs(argv) {
         break;
       case "--max-steps":
         args.maxSteps = Number(next);
+        i += 1;
+        break;
+      case "--gate":
+        args.gate = Number(next);
+        if (next === undefined || !Number.isFinite(args.gate) || args.gate < 0 || args.gate > 1) {
+          console.error(`--gate takes a probability from 0 to 1, not ${next}`);
+          process.exit(1);
+        }
         i += 1;
         break;
       case "--registry-dir":
@@ -309,7 +323,7 @@ async function daemonCommand(args) {
       );
       return;
     case "step":
-      printResult(args, await clientRequest(space, "/step", { goal: args.goals[0] }));
+      printResult(args, await clientRequest(space, "/step", { goal: args.goals[0], gate: args.gate }));
       return;
     case "run":
       printResult(
@@ -317,6 +331,7 @@ async function daemonCommand(args) {
         await clientRequest(space, "/run", {
           goal: args.goals[0],
           maxSteps: args.maxSteps ?? 20,
+          gate: args.gate,
         }),
       );
       return;

@@ -1,7 +1,7 @@
 import { Agent, isTerminal } from "./agent.js";
 import { EgoBrowser } from "./browser.js";
 import { rankDirections } from "./directions.js";
-import { actionSpace, resolveAction } from "./model.js";
+import { offer, resolveAction } from "./model.js";
 import type { AgentSnapshot, BrowserLike, Decision, Direction } from "./types.js";
 
 export class BusyError extends Error {
@@ -15,14 +15,12 @@ export class BusyError extends Error {
 export interface SuggestResult {
   snapshot: AgentSnapshot;
   directions: Direction[];
-  decision: Decision;
+  decision: Decision | null;
 }
 
 export interface StepResult {
-  pending: boolean;
   snapshot: AgentSnapshot;
   decision: Decision | null;
-  reason?: string;
 }
 
 export class Session {
@@ -31,13 +29,14 @@ export class Session {
   constructor(
     readonly browser: BrowserLike,
     readonly agent: Agent,
+    readonly gate = 0,
   ) {}
 
-  static async open(options: { url: string; goal: string; profileId: string }): Promise<Session> {
+  static async open(options: { url: string; goal: string; profileId: string; gate?: number }): Promise<Session> {
     const browser = await EgoBrowser.open(options.url, options.profileId);
     const page = await browser.observe();
     const agent = new Agent({ browser, page, goal: options.goal });
-    return new Session(browser, agent);
+    return new Session(browser, agent, options.gate);
   }
 
   async withLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -54,6 +53,13 @@ export class Session {
 
   observe(): AgentSnapshot {
     return this.agent.snapshot();
+  }
+
+  async refresh(): Promise<AgentSnapshot> {
+    return await this.withLock(async () => {
+      const fresh = await this.browser.fresh(this.agent.state.page).catch(() => false);
+      return fresh ? this.agent.snapshot() : await this.agent.observe();
+    });
   }
 
   async actManual(operation: string, target?: string, text?: string): Promise<AgentSnapshot> {
@@ -90,9 +96,9 @@ export class Session {
       const snapshot = await this.agent.command("predict");
       const decision = this.agent.state.decision;
       if (!decision) {
-        throw new Error("TypeSafe returned no decision");
+        return { snapshot, decision, directions: [] };
       }
-      const [elements, targets, controls] = actionSpace(this.agent.state.page.actions);
+      const [elements, targets, controls] = offer(this.agent.state.page.actions, new Set(decision.withheld));
       return {
         snapshot,
         decision,
@@ -101,30 +107,22 @@ export class Session {
     });
   }
 
-  async step(goal?: string): Promise<StepResult> {
+  async step(goal?: string, gate = this.gate): Promise<StepResult> {
     return await this.withLock(async () => {
       if (goal) {
         this.agent.setGoal(goal);
       }
       const snapshot = await this.agent.command("predict");
       const decision = this.agent.state.decision;
-      if (!decision) {
-        throw new Error("TypeSafe returned no decision");
+      if (this.agent.state.status !== "predicted") {
+        return { snapshot, decision };
       }
-      if (decision.operation === "TYPE_TEXT" && !process.env.TEXT_MODEL_API_KEY) {
-        return {
-          pending: true,
-          snapshot,
-          decision,
-          reason: `TYPE_TEXT ${decision.target ?? ""} needs text. Run: jev-ego act TYPE_TEXT ${decision.target ?? "i"} "..."`,
-        };
-      }
-      const next = await this.agent.command("act", { fingerprint: this.agent.state.page.fingerprint });
-      return { pending: false, snapshot: next, decision };
+      const next = await this.agent.command("act", { fingerprint: this.agent.state.page.fingerprint, gate });
+      return { snapshot: next, decision };
     });
   }
 
-  async run(maxSteps: number, goal?: string): Promise<AgentSnapshot> {
+  async run(maxSteps: number, goal?: string, gate = this.gate): Promise<AgentSnapshot> {
     return await this.withLock(async () => {
       if (goal) {
         this.agent.setGoal(goal);
@@ -132,16 +130,11 @@ export class Session {
       let last = this.agent.snapshot();
       let ticks = 0;
       while (!isTerminal(this.agent.state.status) && ticks < maxSteps) {
-        if (this.agent.state.status === "predicted") {
-          const pending = this.agent.state.decision;
-          if (pending?.operation === "TYPE_TEXT" && !process.env.TEXT_MODEL_API_KEY) {
-            throw new Error(
-              `TYPE_TEXT ${pending.target ?? ""} needs TEXT_MODEL_API_KEY or: jev-ego act TYPE_TEXT ${pending.target ?? "i"} "..."`,
-            );
-          }
-        }
-        last = await this.agent.command("tick");
+        last = await this.agent.command("tick", { gate });
         ticks += 1;
+        if (this.agent.state.status === "handoff") {
+          break;
+        }
       }
       return last;
     });
@@ -153,21 +146,11 @@ export class Session {
         throw new Error("This browser cannot navigate");
       }
       await this.browser.goto(url);
-      this.agent.state.page = await this.browser.observe();
-      return this.agent.snapshot();
+      return await this.agent.observe();
     });
   }
 
   async stop(keepOpen = false): Promise<void> {
     await this.agent.close(keepOpen);
   }
-}
-
-export async function suggestFromState(
-  snapshot: AgentSnapshot,
-  decision: Decision,
-  topK = 8,
-): Promise<Direction[]> {
-  const [elements, targets, controls] = actionSpace(snapshot.page.actions);
-  return rankDirections(decision, targets, controls, elements, topK);
 }

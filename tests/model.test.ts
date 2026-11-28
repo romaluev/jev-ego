@@ -136,14 +136,32 @@ test("missing text credential stops before guessing", async () => {
   await expect(fieldText({ goal: 'Enter "Zurich"' })).rejects.toThrow(/TEXT_MODEL_API_KEY/);
 });
 
-test.each(["Thinking: Zurich", '{"text":null}', '{"text":"Zurich","extra":true}', '{"text":123}'])(
+test.each(["Thinking: Zurich", '{"text":"Zurich","extra":true}', '{"text":123}', '{"text":"  "}', "{}"])(
   "text helper rejects invalid values (%s)",
   async (content) => {
     vi.stubEnv("TEXT_MODEL_API_KEY", "test");
-    vi.spyOn(http, "postJson").mockResolvedValue({ choices: [{ message: { content } }] });
+    const post = vi.spyOn(http, "postJson").mockResolvedValue({ choices: [{ message: { content } }] });
     await expect(fieldText({ goal: "Find a flight" })).rejects.toThrow(/nothing typed/);
+    expect(post).toHaveBeenCalledTimes(2);
   },
 );
+
+test("a null text answer is valid and is not retried", async () => {
+  vi.stubEnv("TEXT_MODEL_API_KEY", "test");
+  const post = vi.spyOn(http, "postJson").mockResolvedValue({ choices: [{ message: { content: '{"text": null}' } }] });
+  expect((await fieldText({ goal: "Find a flight" }))[0]).toBeNull();
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+test("the field context names the element's table index", () => {
+  const current = page();
+  expect(fieldContext("Find a book", current.actions[0]!, current, []).field).toEqual({
+    index: "1",
+    label: "Search",
+    role: "textbox",
+    value: "",
+  });
+});
 
 test("text helper accepts fenced JSON and retries a stale first answer", async () => {
   vi.stubEnv("TEXT_MODEL_API_KEY", "test");

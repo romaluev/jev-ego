@@ -1,4 +1,5 @@
 import { postJson } from "./http.js";
+import { actionSpace } from "./model.js";
 import { TEXT_VALUE } from "./questions.js";
 import type { Action, FieldContext, HistoryEntry, PageState, TextHelper } from "./types.js";
 
@@ -8,15 +9,17 @@ export function fieldContext(
   page: PageState,
   history: HistoryEntry[],
 ): FieldContext {
+  const [elements, , , nodes] = actionSpace(page.actions);
+  const index = typeof action.node === "number" ? elements[nodes.indexOf(action.node)]?.index : undefined;
   return {
     goal,
-    field: { label: action.label, role: action.role, value: action.value },
+    field: { index, label: action.label, role: action.role, value: action.value },
     page: { title: page.title, text: page.text.slice(0, 6000) },
     recent_actions: history.slice(-6).map((entry) => ({ action: entry.action, text: entry.text })),
   };
 }
 
-export async function fieldText(context: FieldContext | Record<string, unknown>): Promise<[string, TextHelper]> {
+export async function fieldText(context: FieldContext | Record<string, unknown>): Promise<[string | null, TextHelper]> {
   const key = process.env.TEXT_MODEL_API_KEY;
   if (!key) {
     throw new Error("TYPE_TEXT needs TEXT_MODEL_API_KEY; no text is hardcoded or guessed by the executor.");
@@ -86,7 +89,7 @@ export function messageContent(result: { choices?: Array<{ message?: { content?:
     .join("");
 }
 
-export function parseFieldOutput(content: string): string {
+export function parseFieldOutput(content: string): string | null {
   const trimmed = content
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
@@ -94,13 +97,13 @@ export function parseFieldOutput(content: string): string {
     .trim();
   const output = JSON.parse(trimmed) as Record<string, unknown>;
   const value = output.text;
-  if (
-    Object.keys(output).length !== 1 ||
-    !("text" in output) ||
-    typeof value !== "string" ||
-    !value.trim() ||
-    value.length > 2000
-  ) {
+  if (Object.keys(output).length !== 1 || !("text" in output)) {
+    throw new Error("invalid");
+  }
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== "string" || !value.trim() || value.length > 2000) {
     throw new Error("invalid");
   }
   return value;

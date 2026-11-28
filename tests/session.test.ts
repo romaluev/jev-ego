@@ -27,18 +27,32 @@ test("actManual records source=agent on history", async () => {
   expect(agent.state.browser.act).toHaveBeenCalledTimes(1);
 });
 
-test("step without a text key returns a pending TYPE_TEXT decision", async () => {
+test("step without a text key hands off missing_text and types nothing", async () => {
   const agent = createTestAgent();
   agent.state.status = "ready";
   agent.state.decision = null;
   const session = new Session(agent.state.browser, agent);
   vi.stubEnv("TYPESAFE_API_KEY", "test");
-  delete process.env.TEXT_MODEL_API_KEY;
+  vi.stubEnv("TEXT_MODEL_API_KEY", "");
   vi.spyOn(model, "choose").mockResolvedValue(decision("e1"));
   const result = await session.step();
-  expect(result.pending).toBe(true);
   expect(result.decision?.operation).toBe("TYPE_TEXT");
+  expect(result.snapshot.status).toBe("handoff");
+  expect(result.snapshot.handoff).toMatchObject({ reason: "missing_text", field: "Search", target: "1" });
   expect(agent.state.browser.act).not.toHaveBeenCalled();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+test("refresh rereads the page only when it changed", async () => {
+  const agent = createTestAgent();
+  const session = new Session(agent.state.browser, agent);
+  await session.refresh();
+  expect(agent.state.browser.observe).not.toHaveBeenCalled();
+  vi.mocked(agent.state.browser.fresh).mockResolvedValue(false);
+  const changed = { ...agent.state.page, title: "Results", fingerprint: "changed" };
+  vi.mocked(agent.state.browser.observe).mockResolvedValue(changed);
+  const snapshot = await session.refresh();
+  expect(snapshot.page.title).toBe("Results");
+  expect(agent.state.browser.observe).toHaveBeenCalledTimes(1);
 });
