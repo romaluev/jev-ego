@@ -6,4 +6,4 @@ export { actionSpace, choose, offer, resolveAction, validateChoice } from "./mod
 export { Session } from "./session.js";
 export { authorize, dispatch } from "./server.js";
 export { fieldContext, fieldText } from "./text.js";
-export { verifyFlights, FLIGHTS_GOAL, FLIGHTS_URL } from "./verify/flights.js";
+export { flightsTrip, verifyFlights, FLIGHTS_URL } from "./verify/flights.js";

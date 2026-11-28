@@ -10,7 +10,7 @@ import { startDaemon } from "./server.js";
 import { Session } from "./session.js";
 import type { AgentSnapshot, JevArgs, JevCommand } from "./types.js";
 import { assertNever } from "./assert.js";
-import { FLIGHTS_GOAL, FLIGHTS_URL, verifyFlights } from "./verify/flights.js";
+import { FLIGHTS_URL, flightsTrip, verifyFlights } from "./verify/flights.js";
 
 declare global {
   var __jevArgs: JevArgs | undefined;
@@ -132,14 +132,15 @@ async function command(name: JevCommand): Promise<void> {
     }
     case "flights": {
       const outputDir = options.outputDir ?? options.traceDir;
+      const trip = flightsTrip(new Date());
       const { session, last } = await runAgent({
         url: FLIGHTS_URL,
-        goal: FLIGHTS_GOAL,
+        goal: trip.goal,
         keepOpen: options.keepOpen,
         outputDir,
       });
-      const verification = verifyFlights(last.page);
-      const snapshot = { ...last, verification, protocol_calls: last.protocol_calls };
+      const verification = verifyFlights(last.page, trip);
+      const snapshot = { ...last, trip, verification, protocol_calls: last.protocol_calls };
       await persist(outputDir, "state.json", snapshot);
       console.log(JSON.stringify(verification, null, 2));
       if (!verification.passed) {
