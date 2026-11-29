@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -178,6 +178,12 @@ function parseArgs(argv) {
   return args;
 }
 
+function spawnError(error) {
+  return error.code === "ENOENT"
+    ? "ego-browser is not on PATH. Install ego lite from https://lite.ego.app/"
+    : `Could not start ego-browser: ${error.message}`;
+}
+
 function runEgo(args) {
   if (!existsSync(dist)) {
     console.error("Missing dist/jev-ego.mjs. Run `pnpm build` first.");
@@ -189,6 +195,11 @@ function runEgo(args) {
       stdio: ["pipe", "inherit", "inherit"],
       env: process.env,
     });
+    child.on("error", (error) => {
+      console.error(spawnError(error));
+      resolvePromise(1);
+    });
+    child.stdin.on("error", () => {});
     child.stdin.write(`globalThis.__jevArgs=${JSON.stringify(args)};\n`);
     child.stdin.write(readFileSync(dist));
     child.stdin.end();
@@ -214,24 +225,41 @@ async function spawnDaemon(args) {
     serveToken,
     envPath: resolveEnvPath(),
   };
+  // The daemon outlives this process, so its stderr goes to a file that is kept only if startup fails.
+  mkdirSync(dir, { recursive: true });
+  const logPath = join(dir, `serve-${serveToken}.log`);
+  const log = openSync(logPath, "a");
   const child = spawn("ego-browser", ["nodejs"], {
-    stdio: ["pipe", "ignore", "ignore"],
+    stdio: ["pipe", "ignore", log],
     detached: true,
     env: process.env,
   });
+  closeSync(log);
+  let failure = "";
+  child.on("error", (error) => {
+    failure = spawnError(error);
+  });
+  child.on("exit", () => {
+    failure ||= "The daemon exited before it registered a space.";
+  });
+  child.stdin.on("error", () => {});
   child.stdin.write(`globalThis.__jevArgs=${JSON.stringify(payload)};\n`);
   child.stdin.write(readFileSync(dist));
   child.stdin.end();
   child.unref();
   const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline && !failure) {
     const match = listSpaces(dir).find((entry) => entry.serveToken === serveToken);
     if (match) {
+      rmSync(logPath, { force: true });
       return match;
     }
     await new Promise((resolveWait) => setTimeout(resolveWait, 150));
   }
-  throw new Error("Daemon did not register a space within 30s");
+  const output = readFileSync(logPath, "utf8").trim();
+  rmSync(logPath, { force: true });
+  const timeout = failure ? "" : "Daemon did not register a space within 30s";
+  throw new Error([timeout, output || failure].filter(Boolean).join("\n"));
 }
 
 function resolveSpace(args) {
