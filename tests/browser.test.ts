@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 
 import { actWithCdp, EgoBrowser, fingerprint, observeWithCdp, StalePage } from "../src/browser.js";
+import { SETTLE_FN } from "../src/browser-side/settle.js";
 import { page } from "./helpers.js";
 
 test("observation is one atomic browser read", async () => {
@@ -157,6 +158,10 @@ test("a click cut short by a navigation is never pressed again", async () => {
     .mockRejectedValueOnce(navigated());
   await expect(actWithCdp(cdp, go, page())).rejects.toThrow(/navigated/);
   expect(cdp.mock.calls.map((call) => call[0])).toEqual(["Runtime.evaluate", "Input.dispatchMouseEvent"]);
+});
+
+test("settle treats a restored document with unloaded timing as parsed", () => {
+  expect(SETTLE_FN).toContain('document.readyState === "loading" ? 0 : start');
 });
 
 test("WAIT sends only the freshness guard and does not sleep in Node", async () => {

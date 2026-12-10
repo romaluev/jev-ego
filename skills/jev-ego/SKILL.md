@@ -54,7 +54,7 @@ Below the gate, `step` and `run` execute nothing and print a `handoff` line with
    - For `low_confidence`, pick a direction or another observed target.
    - For `missing_text`, supply the value with the `act TYPE_TEXT` command the line prints.
    - For `exhausted`, everything on this state was tried or refused. Act on something else, or `goto`.
-2. Run `jev-ego act OP TARGET [TEXT]`.
+2. Run `jev-ego act OP TARGET [TEXT]`, or `goto` onto a new page. The status returns to `ready`.
 3. Continue with `step`.
 
 Jev is not offered an action already executed from the same page state, a third `WAIT` on one state, or a target that was refused there.

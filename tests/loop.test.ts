@@ -133,6 +133,24 @@ test("a failed observation after an action is filled from the next one, so the s
   expect(agent.state.status).toBe("blocked");
 });
 
+test("a failed observation after step is filled on the next predict even if the page looks fresh", async () => {
+  const fake = site({ home: [button("e1", "A", 1), button("e2", "B", 2), button("e3", "C", 3), WAIT] });
+  fake.browser.observe.mockRejectedValueOnce(new StalePage("Document is navigating"));
+  models([
+    { operation: "CLICK", target: "1" },
+    { operation: "CLICK", target: "2" },
+    { operation: "CLICK", target: "3" },
+  ]);
+  const { agent, session } = start(fake);
+  await expect(session.step()).rejects.toBeInstanceOf(StalePage);
+  expect(agent.state.history.map((entry) => entry.page_changed)).toEqual([null]);
+  await session.step();
+  expect(agent.state.history[0]?.page_changed).toBe(false);
+  await session.step();
+  expect(agent.state.history.map((entry) => entry.page_changed)).toEqual([false, false, false]);
+  expect(agent.state.status).toBe("blocked");
+});
+
 test("three unchanged actions still stop the run", async () => {
   const fake = site({ home: [button("e1", "A", 1), button("e2", "B", 2), button("e3", "C", 3), WAIT] });
   const { agent, session } = start(fake);

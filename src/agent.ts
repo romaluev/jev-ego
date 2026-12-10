@@ -125,7 +125,7 @@ export class Agent {
       throw new Error("This run has stopped. Start a fresh demo.");
     }
     this.ensureClock();
-    if (!(await state.browser.fresh(state.page))) {
+    if (this.unobserved.length > 0 || !(await state.browser.fresh(state.page))) {
       await this.observe();
     }
     state.decision = null;
@@ -289,6 +289,7 @@ export class Agent {
 
   async observe(): Promise<AgentSnapshot> {
     const state = this.state;
+    const previous = state.page.fingerprint;
     const page = await state.browser.observe();
     state.page = page;
     state.elapsed_ms = this.elapsed();
@@ -302,6 +303,8 @@ export class Agent {
     }
     if (pending.length > 0) {
       this.settle(stalled(state.history) ? "blocked" : "ready");
+    } else if (!isTerminal(state.status) && page.fingerprint !== previous) {
+      this.settle("ready");
     }
     return this.snapshot();
   }

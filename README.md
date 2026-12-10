@@ -106,7 +106,7 @@ Jev's certainty is `min(P(operation), P(target))`. Below the gate, `step` and `r
    - For `low_confidence`, pick a direction or another observed target.
    - For `missing_text`, supply the value. The line prints the command, for example `jev-ego act TYPE_TEXT 4 "..."`.
    - For `exhausted`, every action on this page state was already tried or refused. Act on something else, or `goto`.
-4. Run `jev-ego act OP TARGET [TEXT]`. The status returns to `ready`.
+4. Run `jev-ego act OP TARGET [TEXT]`, or `goto` onto a new page. The status returns to `ready`.
 5. Continue with `step` or `run`.
 
 The loop never offers an action already executed from the same page state, allows `WAIT` twice per state, and withholds a target the executor refused on that state. Three actions in a row that leave the page unchanged stop the run as `blocked`. Each act prints its outcome (`navigated`, `changed`, or `unchanged`), and rows new since the previous table start with `*`.

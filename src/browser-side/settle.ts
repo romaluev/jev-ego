@@ -26,7 +26,10 @@ export const SETTLE_FN = `(action) => new Promise((resolve) => {
   const moved = typeof cache.acted !== "number";
   const parsedAt = () => {
     const nav = performance.getEntriesByType("navigation")[0];
-    return nav ? nav.domContentLoadedEventEnd : start;
+    if (!nav) return start;
+    // 0 means DCL has not fired, or a back-forward cache restore (already complete).
+    if (nav.domContentLoadedEventEnd) return nav.domContentLoadedEventEnd;
+    return document.readyState === "loading" ? 0 : start;
   };
   const field = cache.nodes.get(action.node);
   const autocomplete = action.kind === "fill" && field && field.getAttribute("role") === "combobox";

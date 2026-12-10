@@ -57,6 +57,9 @@ export class Session {
 
   async refresh(): Promise<AgentSnapshot> {
     return await this.withLock(async () => {
+      if (this.agent.state.history.some((entry) => entry.page_changed === null)) {
+        return await this.agent.observe();
+      }
       const fresh = await this.browser.fresh(this.agent.state.page).catch(() => false);
       return fresh ? this.agent.snapshot() : await this.agent.observe();
     });
