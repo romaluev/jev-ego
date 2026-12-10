@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ import { startFixtureServer } from "../scripts/serve-fixture.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist", "jev-ego.mjs");
-const ONESHOT = new Set(["flights", "smoke", "probe"]);
+const ONESHOT = new Set(["flights", "smoke", "probe", "check"]);
 const DAEMON = new Set(["observe", "act", "suggest", "step", "goto", "spaces", "stop"]);
 
 function applyEnvFile(path) {
@@ -47,21 +47,28 @@ function printHelp() {
   console.log(`jev-ego — Jev Ultrafast on ego lite
 
 One-shot:
-  jev-ego run --url URL --goal TEXT [--keep-open] [--trace DIR] [--profile ID]
+  jev-ego run --url URL --goal TEXT [--gate P] [--keep-open] [--trace DIR] [--profile ID]
   jev-ego flights [--keep-open] [--output DIR] [--profile ID]
   jev-ego smoke [--keep-open] [--output DIR] [--profile ID]
   jev-ego probe [--url URL] [--output DIR] [--profile ID]
+  jev-ego check [--profile ID]    coverage fixture cases, no model calls
 
 Agent stepper:
   jev-ego serve --url URL [--goal TEXT] [--profile ID]
   jev-ego observe [--full] [--space N] [--json]
   jev-ego act OP [TARGET] [TEXT] [--space N] [--json]
   jev-ego suggest [--goal TEXT] [--top K] [--space N] [--json]
-  jev-ego step [--goal TEXT] [--space N] [--json]
-  jev-ego run --goal TEXT --max-steps K [--space N] [--json]
+  jev-ego step [--goal TEXT] [--gate P] [--space N] [--json]
+  jev-ego run --goal TEXT --max-steps K [--gate P] [--space N] [--json]
   jev-ego goto URL [--space N] [--json]
   jev-ego spaces
   jev-ego stop [--keep-open] [--space N]
+
+Gate: a Jev decision whose certainty, min(P(operation), P(target)), is below
+P executes nothing; status becomes handoff with a reason and ranked directions.
+DONE and BLOCKED are gated too. An agent act returns the status to ready.
+The daemon default is 0.7 (JEV_GATE overrides it at serve time); one-shot runs
+default to 0. A one-shot run that ends in handoff exits 1. Untuned starting value.
 
 Requires ego-browser on PATH and a built bundle (pnpm build).
 `);
@@ -87,7 +94,7 @@ function parseArgs(argv) {
     printHelp();
     process.exit(command ? 0 : 1);
   }
-  const known = new Set(["run", "flights", "smoke", "probe", "serve", ...DAEMON]);
+  const known = new Set(["run", ...ONESHOT, "serve", ...DAEMON]);
   if (!known.has(command)) {
     console.error(`Unknown command: ${command}`);
     printHelp();
@@ -133,6 +140,14 @@ function parseArgs(argv) {
         args.maxSteps = Number(next);
         i += 1;
         break;
+      case "--gate":
+        args.gate = Number(next);
+        if (next === undefined || !Number.isFinite(args.gate) || args.gate < 0 || args.gate > 1) {
+          console.error(`--gate takes a probability from 0 to 1, not ${next}`);
+          process.exit(1);
+        }
+        i += 1;
+        break;
       case "--registry-dir":
         args.registryDir = resolve(next);
         i += 1;
@@ -163,6 +178,12 @@ function parseArgs(argv) {
   return args;
 }
 
+function spawnError(error) {
+  return error.code === "ENOENT"
+    ? "ego-browser is not on PATH. Install ego lite from https://lite.ego.app/"
+    : `Could not start ego-browser: ${error.message}`;
+}
+
 function runEgo(args) {
   if (!existsSync(dist)) {
     console.error("Missing dist/jev-ego.mjs. Run `pnpm build` first.");
@@ -174,6 +195,11 @@ function runEgo(args) {
       stdio: ["pipe", "inherit", "inherit"],
       env: process.env,
     });
+    child.on("error", (error) => {
+      console.error(spawnError(error));
+      resolvePromise(1);
+    });
+    child.stdin.on("error", () => {});
     child.stdin.write(`globalThis.__jevArgs=${JSON.stringify(args)};\n`);
     child.stdin.write(readFileSync(dist));
     child.stdin.end();
@@ -199,24 +225,41 @@ async function spawnDaemon(args) {
     serveToken,
     envPath: resolveEnvPath(),
   };
+  // The daemon outlives this process, so its stderr goes to a file that is kept only if startup fails.
+  mkdirSync(dir, { recursive: true });
+  const logPath = join(dir, `serve-${serveToken}.log`);
+  const log = openSync(logPath, "a");
   const child = spawn("ego-browser", ["nodejs"], {
-    stdio: ["pipe", "ignore", "ignore"],
+    stdio: ["pipe", "ignore", log],
     detached: true,
     env: process.env,
   });
+  closeSync(log);
+  let failure = "";
+  child.on("error", (error) => {
+    failure = spawnError(error);
+  });
+  child.on("exit", () => {
+    failure ||= "The daemon exited before it registered a space.";
+  });
+  child.stdin.on("error", () => {});
   child.stdin.write(`globalThis.__jevArgs=${JSON.stringify(payload)};\n`);
   child.stdin.write(readFileSync(dist));
   child.stdin.end();
   child.unref();
   const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline && !failure) {
     const match = listSpaces(dir).find((entry) => entry.serveToken === serveToken);
     if (match) {
+      rmSync(logPath, { force: true });
       return match;
     }
     await new Promise((resolveWait) => setTimeout(resolveWait, 150));
   }
-  throw new Error("Daemon did not register a space within 30s");
+  const output = readFileSync(logPath, "utf8").trim();
+  rmSync(logPath, { force: true });
+  const timeout = failure ? "" : "Daemon did not register a space within 30s";
+  throw new Error([timeout, output || failure].filter(Boolean).join("\n"));
 }
 
 function resolveSpace(args) {
@@ -309,7 +352,7 @@ async function daemonCommand(args) {
       );
       return;
     case "step":
-      printResult(args, await clientRequest(space, "/step", { goal: args.goals[0] }));
+      printResult(args, await clientRequest(space, "/step", { goal: args.goals[0], gate: args.gate }));
       return;
     case "run":
       printResult(
@@ -317,6 +360,7 @@ async function daemonCommand(args) {
         await clientRequest(space, "/run", {
           goal: args.goals[0],
           maxSteps: args.maxSteps ?? 20,
+          gate: args.gate,
         }),
       );
       return;
@@ -363,6 +407,10 @@ try {
     fixture = await startFixtureServer();
     parsed.fixtureUrl = fixture.url;
     parsed.outputDir = parsed.outputDir ?? resolve("artifacts/smoke/latest");
+  }
+  if (parsed.command === "check") {
+    fixture = await startFixtureServer(0, "/coverage.html");
+    parsed.fixtureUrl = fixture.url;
   }
   if (parsed.command === "flights" && !parsed.outputDir) {
     parsed.outputDir = resolve("artifacts/flights/latest");

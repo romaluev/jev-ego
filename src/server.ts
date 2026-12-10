@@ -4,6 +4,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { formatDirections, formatTable } from "./format.js";
+import { parseGate } from "./loop.js";
 import { defaultRegistryDir, removeRegistry, writeRegistry } from "./registry.js";
 import { BusyError, type Session } from "./session.js";
 import type { RegistryEntry } from "./types.js";
@@ -155,7 +156,7 @@ export async function dispatch(
   switch (path) {
     case "/observe":
     case "/state": {
-      const snapshot = session.observe();
+      const snapshot = path === "/observe" ? await session.refresh() : session.observe();
       return {
         snapshot,
         text: formatTable(snapshot, { full: Boolean(body.full) }),
@@ -174,24 +175,21 @@ export async function dispatch(
       const result = await session.suggest(goal, top);
       return {
         ...result,
-        text: `${formatTable(result.snapshot)}\n\n${formatDirections(result.directions, { confidence: result.decision.confidence })}`,
+        text: result.decision
+          ? `${formatTable(result.snapshot)}\n\n${formatDirections(result.directions, { confidence: result.decision.confidence })}`
+          : formatTable(result.snapshot),
       };
     }
     case "/step": {
       const goal = typeof body.goal === "string" ? body.goal : undefined;
-      const result = await session.step(goal);
-      return {
-        ...result,
-        text: result.pending
-          ? `${formatTable(result.snapshot)}\n\n${result.reason ?? ""}`
-          : formatTable(result.snapshot),
-      };
+      const result = await session.step(goal, parseGate(body.gate, session.gate));
+      return { ...result, handoff: result.snapshot.handoff, text: formatTable(result.snapshot) };
     }
     case "/run": {
       const goal = typeof body.goal === "string" ? body.goal : undefined;
       const maxSteps = typeof body.maxSteps === "number" ? body.maxSteps : 20;
-      const snapshot = await session.run(maxSteps, goal);
-      return { snapshot, text: formatTable(snapshot) };
+      const snapshot = await session.run(maxSteps, goal, parseGate(body.gate, session.gate));
+      return { snapshot, handoff: snapshot.handoff, text: formatTable(snapshot) };
     }
     case "/goto": {
       const url = String(body.url ?? "");

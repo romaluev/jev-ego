@@ -16,4 +16,4 @@ Read README.md before editing. Keep the loop small: page -> indexed elements -> 
 - Keep examples, README claims, raw evidence, and model-call counts consistent.
 - Do not commit or push unless the user requests it.
 
-Checks: `pnpm lint`, `pnpm test`, `pnpm build`.
+Checks: `pnpm lint`, `pnpm test`, `pnpm build`, `jev-ego check` (real browser, no model calls).

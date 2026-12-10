@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Coverage fixture</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font: 13px system-ui, sans-serif;
+        color: #2c3a33;
+        background: #fbfbf7;
+      }
+      main {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 8px;
+        padding: 8px;
+      }
+      section {
+        position: relative;
+        height: 140px;
+        padding: 8px;
+        border: 1px solid #dde3d6;
+        border-radius: 6px;
+        background: white;
+        overflow: hidden;
+      }
+      h2 {
+        margin: 0 0 8px;
+        font-size: 10px;
+        letter-spacing: 1px;
+        color: #8a9583;
+        text-transform: uppercase;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+      .tile {
+        display: inline-block;
+        padding: 8px 12px;
+        border-radius: 6px;
+        background: #e7efe2;
+        cursor: pointer;
+      }
+      .icon {
+        display: inline-flex;
+        padding: 6px;
+      }
+      .pill {
+        display: inline-block;
+        padding: 6px 12px;
+        border: 1px solid #cdd6c6;
+        border-radius: 14px;
+        cursor: pointer;
+      }
+      .pill input {
+        position: absolute;
+        width: 0;
+        height: 0;
+        margin: 0;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .cc {
+        position: relative;
+        padding-left: 26px;
+        min-height: 22px;
+      }
+      .cc-input {
+        position: absolute;
+        left: 0;
+        top: 2px;
+        z-index: -1;
+        width: 18px;
+        height: 18px;
+        margin: 0;
+        opacity: 0;
+      }
+      .cc-label::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 2px;
+        width: 18px;
+        height: 18px;
+        border: 1px solid #8a9583;
+        border-radius: 4px;
+        background: white;
+      }
+      .cc-input:checked + .cc-label::before {
+        background: #42684b;
+      }
+      .editor {
+        min-height: 60px;
+        padding: 6px;
+        border: 1px solid #cdd6c6;
+      }
+      .covered,
+      .badged {
+        position: relative;
+        display: inline-block;
+      }
+      .veil {
+        position: absolute;
+        inset: -4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(251, 251, 247, 0.94);
+      }
+      #c11 {
+        width: 150px;
+      }
+      .badge {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        min-width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: #c4493c;
+        color: white;
+        font-size: 11px;
+        line-height: 18px;
+        text-align: center;
+      }
+      .spinner {
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: #cdd6c6;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section>
+        <h2>1 Clickable div</h2>
+        <div id="c1" class="tile">Open drawer</div>
+      </section>
+      <section>
+        <h2>2 Icon buttons</h2>
+        <button id="c2a" class="icon">
+          <svg viewBox="0 0 16 16" width="16" height="16"><title>Close panel</title><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" /></svg>
+        </button>
+        <button id="c2b" class="icon" title="Settings">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" /></svg>
+        </button>
+        <button id="c2c" class="icon"><span class="glyph" aria-label="Print page"></span></button>
+        <button id="c2d" class="icon">
+          <img alt="Share link" width="16" height="16" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='4'/%3E%3C/svg%3E" />
+        </button>
+      </section>
+      <section>
+        <h2>3 Hidden radio</h2>
+        <label class="pill"><input type="radio" name="size" value="m" id="c3m" /> Medium</label>
+        <label class="pill"><input type="radio" name="size" value="l" id="c3l" /> Large</label>
+      </section>
+      <section>
+        <h2>4 Styled checkbox</h2>
+        <div class="cc"><input type="checkbox" id="c4" class="cc-input" /><label class="cc-label" for="c4">Email alerts</label></div>
+      </section>
+      <section>
+        <h2>5 Date</h2>
+        <label>Check-in <input type="date" id="c5" /></label>
+      </section>
+      <section>
+        <h2>6 Time</h2>
+        <label>Arrival time <input type="time" id="c6" /></label>
+      </section>
+      <section>
+        <h2>7 Editable</h2>
+        <div id="c7" class="editor" contenteditable aria-label="Notes"></div>
+      </section>
+      <section>
+        <h2>8 Aria-disabled field</h2>
+        <label>Promo code <input id="c8" aria-disabled="true" /></label>
+      </section>
+      <section>
+        <h2>9 Disabled</h2>
+        <button id="c9" disabled>Submit order</button>
+        <button id="c9b">Save draft</button>
+      </section>
+      <section>
+        <h2>10 Covered</h2>
+        <div class="covered"><button id="c10">Delete account</button><div class="veil">Locked</div></div>
+        <button id="c10b">Keep account</button>
+      </section>
+      <section>
+        <h2>11 Badge</h2>
+        <div class="badged"><button id="c11">Notifications</button><span class="badge">3</span></div>
+      </section>
+      <section>
+        <h2>12 Long select</h2>
+        <select id="c12"></select>
+      </section>
+      <section>
+        <h2>13 Checkbox state</h2>
+        <label><input type="checkbox" id="c13" checked /> Newsletter</label><br />
+        <label><input type="checkbox" id="c13b" /> Weekly digest</label>
+      </section>
+      <section>
+        <h2>14 Delayed</h2>
+        <button id="c14">Load more</button>
+        <div id="c14out"></div>
+      </section>
+      <section>
+        <h2>15 Busy class</h2>
+        <span id="c15spin" class="spinner"></span>
+        <button id="c15">Ping</button>
+      </section>
+      <section>
+        <h2>16 Aria-hidden</h2>
+        <div aria-hidden="true"><button id="c16">Dismiss tip</button></div>
+      </section>
+      <section>
+        <h2>17 Link</h2>
+        <a id="c17" href="/fixture.html?scenario=travel">Open the hotel fixture</a>
+      </section>
+      <section>
+        <h2>18 Trusted</h2>
+        <button id="c18">Confirm trusted</button>
+      </section>
+      <section>
+        <h2>19 Late page</h2>
+        <a id="c19" href="/late.html">Open the late page</a>
+      </section>
+      <section>
+        <h2>20 Navigates later</h2>
+        <button id="c20">Leave after a beat</button>
+      </section>
+      <section>
+        <h2>21 Slow content</h2>
+        <button id="c21">Load slowly</button>
+        <div id="c21out"></div>
+      </section>
+    </main>
+    <script>
+      const state = (window.state = { c1: 0, c10b: 0, c11: 0, c15: 0, c16: 0, c18: 0, c18untrusted: 0, spins: 0, c5: null, c6: null });
+      const $ = (id) => document.getElementById(id);
+      $("c1").addEventListener("click", () => (state.c1 += 1));
+      $("c5").addEventListener("change", () => (state.c5 = $("c5").value));
+      $("c6").addEventListener("change", () => (state.c6 = $("c6").value));
+      $("c10b").addEventListener("click", () => (state.c10b += 1));
+      $("c11").addEventListener("click", () => (state.c11 += 1));
+      for (let i = 1; i <= 40; i += 1) $("c12").add(new Option(`Region ${i}`, `r${i}`));
+      $("c14").addEventListener("click", () =>
+        setTimeout(() => ($("c14out").innerHTML = '<button id="c14new">Loaded item</button>'), 150),
+      );
+      const rewrite = () => {
+        $("c15spin").setAttribute("class", $("c15spin").getAttribute("class"));
+        state.spins += 1;
+      };
+      const frame = () => {
+        rewrite();
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+      setInterval(rewrite, 16);
+      $("c15").addEventListener("click", () => (state.c15 += 1));
+      $("c16").addEventListener("click", () => (state.c16 += 1));
+      $("c18").addEventListener("click", (event) => (event.isTrusted ? (state.c18 += 1) : (state.c18untrusted += 1)));
+      $("c20").addEventListener("click", () => {
+        sessionStorage.c20 = Number(sessionStorage.c20 || 0) + 1;
+        setTimeout(() => location.assign("/fixture.html?scenario=travel"), 20);
+      });
+      $("c21").addEventListener("click", () =>
+        setTimeout(() => ($("c21out").innerHTML = '<button id="c21new">Slow item</button>'), 1200),
+      );
+    </script>
+  </body>
+</html>

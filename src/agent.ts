@@ -1,5 +1,7 @@
-import { StalePage } from "./browser.js";
-import { actionSpace, choose } from "./model.js";
+import { Refused, StalePage } from "./browser.js";
+import { rankDirections } from "./directions.js";
+import { certainty, stalled, withheld } from "./loop.js";
+import { actionSpace, choose, offer } from "./model.js";
 import { MAX_STEPS } from "./questions.js";
 import { fieldContext, fieldText } from "./text.js";
 import type {
@@ -10,10 +12,14 @@ import type {
   BrowserLike,
   CommandName,
   Decision,
+  Direction,
   FieldContext,
+  HandoffReason,
   HistoryEntry,
   HistorySource,
+  Outcome,
   PageState,
+  Probe,
   TextHelper,
 } from "./types.js";
 import { assertNever } from "./assert.js";
@@ -33,6 +39,7 @@ function normalizeGoal(goals: string | string[]): string {
 export class Agent {
   pendingText: [FieldContext, string, TextHelper] | null = null;
   readonly state: AgentState;
+  private unobserved: Array<{ entry: HistoryEntry; page: PageState; before?: Probe }> = [];
 
   constructor(options: { browser: BrowserLike; page: PageState; goal: string | string[] }) {
     const goal = normalizeGoal(options.goal);
@@ -42,7 +49,9 @@ export class Agent {
       page: options.page,
       decision: null,
       history: [],
+      refusals: [],
       status: "ready",
+      handoff: null,
       plan: [goal],
       plan_index: 0,
       decisions: [],
@@ -68,20 +77,36 @@ export class Agent {
     return started === null ? 0 : Math.round(performance.now() - started);
   }
 
-  async command(name: CommandName, body: { fingerprint?: string } = {}): Promise<AgentSnapshot> {
+  private settle(status: Exclude<AgentStatus, "handoff">): void {
+    this.state.status = status;
+    this.state.handoff = null;
+  }
+
+  private handOff(reason: HandoffReason, decision: Decision | null): void {
+    let directions: Direction[] = [];
+    if (decision) {
+      const [elements, targets, controls] = offer(this.state.page.actions, new Set(decision.withheld));
+      directions = rankDirections(decision, targets, controls, elements);
+    }
+    this.state.status = "handoff";
+    this.state.handoff = { ...reason, directions };
+  }
+
+  async command(name: CommandName, body: { fingerprint?: string; gate?: number } = {}): Promise<AgentSnapshot> {
     const state = this.state;
     switch (name) {
       case "tick":
         try {
-          await this.command("predict", {});
-          return await this.command("act", { fingerprint: state.page.fingerprint });
+          await this.predict();
+          if (state.status !== "predicted") {
+            return this.snapshot();
+          }
+          return await this.act({ fingerprint: state.page.fingerprint, gate: body.gate });
         } catch (error) {
           if (error instanceof StalePage) {
             state.decision = null;
-            state.status = "ready";
-            state.page = await state.browser.observe();
-            state.elapsed_ms = this.elapsed();
-            return this.snapshot();
+            this.settle("ready");
+            return await this.observe();
           }
           throw error;
         }
@@ -96,41 +121,39 @@ export class Agent {
 
   private async predict(): Promise<AgentSnapshot> {
     const state = this.state;
-    if (!state.browser) {
-      throw new Error("Start a demo first");
+    if (isTerminal(state.status)) {
+      throw new Error("This run has stopped. Start a fresh demo.");
     }
-    if (state.started_at === null) {
-      state.started_at = performance.now();
-    }
-    try {
-      if (!(await state.browser.fresh(state.page))) {
-        state.page = await state.browser.observe();
-      }
-    } catch (error) {
-      if (error instanceof StalePage) {
-        throw error;
-      }
-      throw error;
+    this.ensureClock();
+    if (!(await state.browser.fresh(state.page))) {
+      await this.observe();
     }
     state.decision = null;
-    if (state.status === "done" || state.status === "blocked") {
-      throw new Error("This run has stopped. Start a fresh demo.");
+    if (isTerminal(state.status)) {
+      return this.snapshot();
+    }
+    const skip = withheld(state.page.fingerprint, state.history, state.refusals);
+    const [, targets, controls] = offer(state.page.actions, skip);
+    if (Object.keys(targets).length === 0 && Object.keys(controls).length === 0) {
+      this.handOff({ reason: "exhausted" }, null);
+      state.elapsed_ms = this.elapsed();
+      return this.snapshot();
     }
     if (state.decisions.length >= MAX_STEPS * 2) {
       throw new Error("Reached the demo's model-call budget");
     }
-    state.decision = await choose(state.page, state.goal, state.history);
+    state.decision = await choose(state.page, state.goal, state.history, skip);
     state.decisions.push({
       ...state.decision,
       fingerprint: state.page.fingerprint,
       elapsed_ms: this.elapsed(),
     });
-    state.status = "predicted";
+    this.settle("predicted");
     state.elapsed_ms = this.elapsed();
     return this.snapshot();
   }
 
-  private async act(body: { fingerprint?: string }): Promise<AgentSnapshot> {
+  private async act(body: { fingerprint?: string; gate?: number }): Promise<AgentSnapshot> {
     const state = this.state;
     const decision = state.decision;
     const page = state.page;
@@ -138,13 +161,20 @@ export class Agent {
       throw new Error("Observe and choose before acting");
     }
     state.decision = null;
+    const gate = body.gate ?? 0;
+    const sure = certainty(decision);
+    if (gate > 0 && sure < gate) {
+      this.handOff({ reason: "low_confidence", certainty: sure, gate }, decision);
+      state.elapsed_ms = this.elapsed();
+      return this.snapshot();
+    }
     const selected = decision.choice;
     if (selected === "DONE" || selected === "BLOCKED") {
       if (!(await state.browser.fresh(page))) {
-        state.status = "ready";
+        this.settle("ready");
         throw new StalePage("Page changed since the decision. Choose again.");
       }
-      state.status = selected === "DONE" ? "done" : "blocked";
+      this.settle(selected === "DONE" ? "done" : "blocked");
       state.plan_index = selected === "DONE" ? 1 : 0;
       state.elapsed_ms = this.elapsed();
       return this.snapshot();
@@ -154,7 +184,7 @@ export class Agent {
       throw new Error("Chosen action is no longer on the page");
     }
     if (state.history.length >= MAX_STEPS) {
-      state.status = "blocked";
+      this.settle("blocked");
       throw new Error(`Stopped at the ${MAX_STEPS}-action demo budget`);
     }
     let text: string | null = null;
@@ -167,9 +197,17 @@ export class Agent {
       if (this.pendingText && sameContext(this.pendingText[0], context)) {
         [, text, helper] = this.pendingText;
       } else {
-        [text, helper] = await fieldText(context);
-        this.pendingText = [context, text, helper];
-        state.text_calls.push({ ...helper, field: action.label, value: text });
+        const [value, used] = process.env.TEXT_MODEL_API_KEY ? await fieldText(context) : [null, null];
+        if (used) {
+          state.text_calls.push({ ...used, field: action.label, value });
+        }
+        if (value === null || !used) {
+          this.handOff({ reason: "missing_text", field: action.label, target: decision.target }, decision);
+          state.elapsed_ms = this.elapsed();
+          return this.snapshot();
+        }
+        [text, helper] = [value, used];
+        this.pendingText = [context, value, used];
       }
     }
     return await this.execute(action, {
@@ -204,13 +242,22 @@ export class Agent {
     const page = state.page;
     this.ensureClock();
     if (state.history.length >= MAX_STEPS) {
-      state.status = "blocked";
+      this.settle("blocked");
       throw new Error(`Stopped at the ${MAX_STEPS}-action demo budget`);
     }
+    state.decision = null;
     const text = options.text ?? null;
     const helper = options.helper ?? null;
     const decision = options.decision;
-    await state.browser.act(action, page, text);
+    let before: Probe | undefined;
+    try {
+      ({ before } = await state.browser.act(action, page, text));
+    } catch (error) {
+      if (error instanceof Refused) {
+        state.refusals.push({ fingerprint: page.fingerprint, choice: action.id, reason: error.message });
+      }
+      throw error;
+    }
     this.pendingText = null;
     state.elapsed_ms = this.elapsed();
     const entry: HistoryEntry = {
@@ -227,6 +274,8 @@ export class Agent {
       operation: decision.operation,
       target: decision.target,
       page_changed: null,
+      outcome: null,
+      fingerprint: page.fingerprint,
       url: page.url,
       usage: decision.usage,
       executed_ms: this.elapsed(),
@@ -234,19 +283,35 @@ export class Agent {
       source: options.source,
     };
     state.history.push(entry);
-    state.page = await state.browser.observe();
+    this.unobserved.push({ entry, page, before });
+    return await this.observe();
+  }
+
+  async observe(): Promise<AgentSnapshot> {
+    const state = this.state;
+    const page = await state.browser.observe();
+    state.page = page;
     state.elapsed_ms = this.elapsed();
-    entry.page_changed = state.page.fingerprint !== page.fingerprint;
-    entry.url = state.page.url;
-    entry.elapsed_ms = state.elapsed_ms;
-    const repeated = state.history.slice(-3);
-    state.status = noProgress(repeated) ? "blocked" : "ready";
+    const pending = this.unobserved.splice(0);
+    for (const { entry, page: from, before } of pending) {
+      entry.page_changed = page.fingerprint !== from.fingerprint;
+      entry.outcome = outcome(before, page.probe);
+      page.added = addedRows(from, page);
+      entry.url = page.url;
+      entry.elapsed_ms = state.elapsed_ms;
+    }
+    if (pending.length > 0) {
+      this.settle(stalled(state.history) ? "blocked" : "ready");
+    }
     return this.snapshot();
   }
 
-  async *run(): AsyncGenerator<AgentSnapshot> {
-    while (this.state.status !== "done" && this.state.status !== "blocked") {
-      yield await this.command("tick");
+  async *run(gate = 0): AsyncGenerator<AgentSnapshot> {
+    while (!isTerminal(this.state.status)) {
+      yield await this.command("tick", { gate });
+      if (this.state.status === "handoff") {
+        return;
+      }
     }
   }
 
@@ -255,11 +320,23 @@ export class Agent {
   }
 }
 
-function noProgress(repeated: HistoryEntry[]): boolean {
-  return (
-    repeated.length === 3 &&
-    repeated.every((entry) => entry.page_changed === false && entry.kind !== "wait")
-  );
+export function outcome(before: Probe | undefined, after: Probe | undefined): Outcome | null {
+  if (!before || !after) {
+    return null;
+  }
+  if (before.doc !== after.doc || before.url !== after.url) {
+    return "navigated";
+  }
+  return before.changes !== after.changes || before.scroll !== after.scroll ? "changed" : "unchanged";
+}
+
+export function addedRows(previous: PageState, current: PageState): string[] {
+  if (previous.probe?.doc !== current.probe?.doc) {
+    return [];
+  }
+  const seen = new Set(previous.actions.map((action) => action.node));
+  const [elements, , , nodes] = actionSpace(current.actions);
+  return elements.filter((_, index) => !seen.has(nodes[index])).map((element) => element.index);
 }
 
 export function isTerminal(status: AgentStatus): boolean {
