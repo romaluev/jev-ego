@@ -6,7 +6,7 @@ Give it one natural-language goal. A coding agent (or [TypeSafe Jev](https://doc
 
 **Who it's for.** Every local agent and harness on this machine. Default browser is ego lite through `jev-ego`. Not a general web-automation SDK; uploads, tabs, dialogs, canvas, shadow DOM, and iframes stay on the [ego-browser](https://lite.ego.app/) skill.
 
-The policy matches [browser-use/jev-ultrafast](https://github.com/browser-use/jev-ultrafast). The browser layer is ego lite. An agent can drive the page itself (`observe` / `act`) or ask Jev for ranked directions (`suggest` / `step`).
+The policy matches [browser-use/jev-ultrafast](https://github.com/browser-use/jev-ultrafast). The browser layer is ego lite. An agent can drive the page itself (`observe` / `act`) or ask Jev for ranked directions (`suggest` / `step`). When Jev is unsure, nothing executes and the agent gets the reason and the directions instead.
 
 ## The action space
 
@@ -43,9 +43,10 @@ Target questions are speculative. If the operation is `CLICK`, only `click_targe
 
 - **One process, one connection.** TypeSafe, the text helper, and CDP all run inside ego's Node runtime. There is no Python process and no Browser Harness hop.
 - **One browser call per snapshot.** Visible controls, names, values, and text are read atomically. Post-input settling and the next snapshot share one `Runtime.evaluate`.
-- **Guard, geometry, and click in one evaluate.** Freshness, visibility, and hit-testing resolve together; click, scroll, and native `<select>` mutate in that same call. `TYPE_TEXT` then uses `Input.insertText`.
+- **Guard, geometry, and hit test in one evaluate.** Freshness, visibility, and the hit point resolve together. Scroll, native `<select>`, and native date and time inputs mutate in that same call. `CLICK` then sends one trusted press and release with `Input.dispatchMouseEvent`. `TYPE_TEXT` presses the field and uses `Input.insertText`.
+- **The table offers what a click can reach.** The snapshot and the executor share one hit test, so a covered control is not offered. A refused act names what covers the target.
 - **No screenshots in the agent loop.** Jev consumes structured state.
-- **Short waits, not guesses.** After typing into a combobox, wait for visible suggestions, capped at 200 ms. Other interactions wait at most two animation frames or 50 ms.
+- **Wait for quiet, not a fixed time.** After an action, settle waits until the page has parsed, two frames have passed, and 20 ms have gone by without real DOM changes or short timers the action started. It gives up after 800 ms on a page that never goes quiet, or 3 s while a new document loads. After typing into a combobox it also waits for visible suggestions, up to 200 ms. `WAIT` returns as soon as the page changes, capped at 3 s.
 
 Agents should prefer the **stepper**: `serve` keeps one TaskSpace and page session in a loopback daemon so `observe` / `act` / `suggest` / `step` skip ego process startup. See [`skills/jev-ego/SKILL.md`](skills/jev-ego/SKILL.md).
 
@@ -59,17 +60,18 @@ Read the loop in [`src/agent.ts`](src/agent.ts) and the daemon in [`docs/design.
 | `jev-ego observe` | Print the indexed accessibility table |
 | `jev-ego act OP [TARGET] [TEXT]` | Agent-chosen `CLICK`, `TYPE_TEXT`, `SELECT`, scroll, or wait |
 | `jev-ego suggest` | One TypeSafe request: ranked directions, no click |
-| `jev-ego step` | One Jev decision and execution |
-| `jev-ego run --goal TEXT` | Bounded autopilot on the open space or a fresh URL |
+| `jev-ego step [--gate P]` | One Jev decision; executes it or hands off |
+| `jev-ego run --goal TEXT [--gate P]` | Bounded autopilot on the open space or a fresh URL; stops at a hand-off |
+| `jev-ego check` | 22 real-browser cases on local fixtures, no model calls |
 | `jev-ego flights` / `smoke` / `probe` | Google Flights demo, local hotel fixture, CDP-count probe |
 | `jev-ego stop` | Finish the TaskSpace and remove the registry file |
 
 ## Requirements
 
-- macOS with [ego lite](https://lite.ego.app/) installed and `ego-browser` on `PATH` (this repo was developed against `ego-browser 0.5.0.32`)
+- macOS with [ego lite](https://lite.ego.app/) installed and `ego-browser` on `PATH` (0.6 or later; clicks are trusted input, which hung on 0.5.0.32)
 - Node 20+ and [pnpm](https://pnpm.io/)
 - `TYPESAFE_API_KEY` for decisions
-- `TEXT_MODEL_API_KEY` for `TYPE_TEXT` (OpenAI-compatible; OpenRouter + `inception/mercury-2.5` in the example config)
+- `TEXT_MODEL_API_KEY` for Jev-chosen `TYPE_TEXT` (OpenAI-compatible; OpenRouter + `inception/mercury-2.5` in the example config). Without it, `step` and `run` hand off and you supply the text.
 
 The default task-space profile is **Profile 4** (Agent). Do not sign into personal accounts from that profile. Override with `--profile` or `JEV_PROFILE_ID`.
 
@@ -93,6 +95,21 @@ pnpm exec jev-ego act CLICK 4
 pnpm exec jev-ego step
 pnpm exec jev-ego stop
 ```
+
+### When Jev hands off
+
+Jev's certainty is `min(P(operation), P(target))`. Below the gate, `step` and `run` execute nothing and set the status to `handoff`. The daemon's gate is 0.7 (`JEV_GATE` at `serve`, or `--gate P` per call). One-shot `run` defaults to 0. The 0.7 is TypeSafe's documented starting threshold for yes/no answers and has not been tuned here.
+
+1. Run `jev-ego step`, or `jev-ego run --goal TEXT --max-steps K`.
+2. If the status is `handoff`, read the `handoff` line and the ranked `directions` under the table.
+3. Act on the reason:
+   - For `low_confidence`, pick a direction or another observed target.
+   - For `missing_text`, supply the value. The line prints the command, for example `jev-ego act TYPE_TEXT 4 "..."`.
+   - For `exhausted`, every action on this page state was already tried or refused. Act on something else, or `goto`.
+4. Run `jev-ego act OP TARGET [TEXT]`. The status returns to `ready`.
+5. Continue with `step` or `run`.
+
+The loop never offers an action already executed from the same page state, allows `WAIT` twice per state, and withholds a target the executor refused on that state. Three actions in a row that leave the page unchanged stop the run as `blocked`. Each act prints its outcome (`navigated`, `changed`, or `unchanged`), and rows new since the previous table start with `*`.
 
 One-shot autopilot:
 
@@ -139,17 +156,20 @@ await agent.close();
 pnpm lint
 pnpm test
 pnpm build
+pnpm exec jev-ego check
 ```
 
-Tests are offline. Live `flights` and `smoke` commands make paid API calls and drive ego lite. Credentials stay in `.env`.
+Tests are offline. `check` drives ego lite through 22 cases on `fixtures/coverage.html` and makes no model calls. Live `flights` and `smoke` commands make paid API calls and drive ego lite. Credentials stay in `.env`.
 
 ## Evidence and limits
 
-On ego lite 0.5.0.32, a first snapshot after navigation is **3 CDP calls** (viewport, focus emulation, one `Runtime.evaluate`): 2 actions on example.com, 15 on the local hotel fixture.
+A first snapshot after navigation is **3 CDP calls** (viewport, focus emulation, one `Runtime.evaluate`). One `CLICK` act is 4: the guard evaluate, a trusted press and release, and the settle-plus-snapshot evaluate.
 
-The stepper daemon keeps that page: `observe` was 0.11 s after the `serve` client exited; `act TYPE_TEXT` / `SELECT` / `CLICK` on the hotel fixture were 0.17–0.27 s. `jev-ego flights` (space 25) finished in 31.6 s wall / 29.1 s decision clock — 11 actions, 15 TypeSafe decisions, 2 text-helper calls, 60 CDP — and passed the independent route/date/results checks. Numbers and the fixture directions table live in [`docs/performance.md`](docs/performance.md). Do not treat the upstream 7.1 s Chrome number as a jev-ego result.
+`jev-ego check` passes 22 of 22 cases on ego-browser 0.6.4.31; most single acts there take 40–70 ms. The previous executor passed 4 of the first 17.
 
-A `DONE` choice still requires independent outcome verification. The DOM reader handles common HTML and ARIA controls, not the full accessible-name specification. Shadow roots, frames, canvas, uploads, pop-up tabs, nested scrolling, and arbitrary keyboard widgets remain outside this MVP.
+The `jev-ego flights` numbers (31.6 s wall, 11 actions, 15 TypeSafe decisions, verified route, date and results) are from ego-browser 0.5.0.32 and the older executor, and have not been rerun since. Details are in [`docs/performance.md`](docs/performance.md). Do not treat the upstream 7.1 s Chrome number as a jev-ego result.
+
+A `DONE` choice still requires independent outcome verification. The DOM reader handles common HTML and ARIA controls, not the full accessible-name specification. Shadow roots, frames, canvas, uploads, pop-up tabs, nested scrolling, JS dialogs, arbitrary keyboard widgets, and network-driven updates that land after the quiet window remain outside this MVP.
 
 ## Related
 
