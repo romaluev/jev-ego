@@ -16,7 +16,7 @@
       }
       main {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(5, 1fr);
         gap: 8px;
         padding: 8px;
       }
@@ -229,6 +229,19 @@
         <h2>18 Trusted</h2>
         <button id="c18">Confirm trusted</button>
       </section>
+      <section>
+        <h2>19 Late page</h2>
+        <a id="c19" href="/late.html">Open the late page</a>
+      </section>
+      <section>
+        <h2>20 Navigates later</h2>
+        <button id="c20">Leave after a beat</button>
+      </section>
+      <section>
+        <h2>21 Slow content</h2>
+        <button id="c21">Load slowly</button>
+        <div id="c21out"></div>
+      </section>
     </main>
     <script>
       const state = (window.state = { c1: 0, c10b: 0, c11: 0, c15: 0, c16: 0, c18: 0, c18untrusted: 0, spins: 0, c5: null, c6: null });
@@ -255,6 +268,13 @@
       $("c15").addEventListener("click", () => (state.c15 += 1));
       $("c16").addEventListener("click", () => (state.c16 += 1));
       $("c18").addEventListener("click", (event) => (event.isTrusted ? (state.c18 += 1) : (state.c18untrusted += 1)));
+      $("c20").addEventListener("click", () => {
+        sessionStorage.c20 = Number(sessionStorage.c20 || 0) + 1;
+        setTimeout(() => location.assign("/fixture.html?scenario=travel"), 20);
+      });
+      $("c21").addEventListener("click", () =>
+        setTimeout(() => ($("c21out").innerHTML = '<button id="c21new">Slow item</button>'), 1200),
+      );
     </script>
   </body>
 </html>

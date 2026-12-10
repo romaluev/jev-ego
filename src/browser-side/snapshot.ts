@@ -1,13 +1,7 @@
-export const SNAPSHOT = `(() => {
-  if (!document.body) return null;
+export const WATCH = `(() => {
   const cache = window.__jevFast ||= {ids:new WeakMap(), nodes:new Map(), next:1};
-  const identity = e => {
-    if (!cache.ids.has(e)) cache.ids.set(e,cache.next++);
-    const id=cache.ids.get(e); cache.nodes.set(id,e); return id;
-  };
-  for (const [id,e] of cache.nodes) if (!e.isConnected) cache.nodes.delete(id);
   if (!cache.watch) {
-    cache.changes=0; cache.last=0;
+    cache.changes=0; cache.last=0; cache.due=0;
     const styled=new WeakMap(), bump=()=>{cache.changes++; cache.last=performance.now();};
     cache.watch=new MutationObserver(records=>{
       const now=performance.now(); let real=false;
@@ -21,6 +15,17 @@ export const SNAPSHOT = `(() => {
     cache.watch.observe(document,{subtree:true,childList:true,attributes:true,attributeOldValue:true,characterData:true});
     for (const type of ['input','change']) addEventListener(type,bump,true);
   }
+  return cache;
+})()`;
+
+export const SNAPSHOT = `(() => {
+  if (!document.body) return null;
+  const cache = ${WATCH};
+  const identity = e => {
+    if (!cache.ids.has(e)) cache.ids.set(e,cache.next++);
+    const id=cache.ids.get(e); cache.nodes.set(id,e); return id;
+  };
+  for (const [id,e] of cache.nodes) if (!e.isConnected) cache.nodes.delete(id);
   const safe = e => !['password','file','hidden'].includes(e.type);
   const toggle = e => e.tagName==='INPUT' && ['checkbox','radio'].includes(e.type);
   const inView = r => r.bottom>0 && r.right>0 && r.top<innerHeight && r.left<innerWidth;

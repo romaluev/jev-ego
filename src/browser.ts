@@ -75,13 +75,18 @@ export async function observeWithCdp(
   options: { screenshot?: boolean; afterInput?: Action | null } = {},
 ): Promise<PageState> {
   const { expression, awaitPromise } = observeExpression(options.afterInput ?? null);
-  const response = asCdpResult(
-    await cdp("Runtime.evaluate", {
-      expression,
-      returnByValue: true,
-      awaitPromise,
-    }),
-  );
+  const evaluate = async () =>
+    asCdpResult(await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise }));
+  let response: CdpResult;
+  try {
+    response = await evaluate();
+  } catch (error) {
+    // A navigation replaced the document mid-read. A read is safe to repeat, unlike the act before it.
+    if (!String(error).includes("Inspected target navigated or closed")) {
+      throw error;
+    }
+    response = await evaluate();
+  }
   if (response.exceptionDetails) {
     throw new StalePage("Document changed during evaluation");
   }
@@ -146,9 +151,6 @@ export async function actWithCdp(
     );
   }
   switch (action.kind) {
-    case "wait":
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      break;
     case "click":
       await pressWithCdp(cdp, resolved);
       break;
@@ -160,6 +162,7 @@ export async function actWithCdp(
       break;
     case "scroll":
     case "select":
+    case "wait":
       break;
     default:
       return assertNever(action.kind, "action kind");
@@ -278,7 +281,7 @@ export class EgoBrowser implements BrowserLike {
 
   async act(action: Action, page: PageState, text?: string | null): Promise<{ executed: string; before?: Probe }> {
     const result = await actWithCdp((method, params) => this.cdp(method, params), action, page, text);
-    this.afterInput = action.kind === "wait" ? null : action;
+    this.afterInput = action;
     return result;
   }
 

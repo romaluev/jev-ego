@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Late fixture</title>
+  </head>
+  <body>
+    <h1>Late fixture</h1>
+    <button id="early">Arrived early</button>
+    <!--flush-->
+    <button id="late">Arrived late</button>
+    <div id="ready"></div>
+    <script>
+      document.addEventListener("DOMContentLoaded", () => {
+        document.getElementById("ready").innerHTML = "<button>Ready handler</button>";
+      });
+    </script>
+  </body>
+</html>

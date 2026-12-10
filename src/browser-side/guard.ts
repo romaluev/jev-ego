@@ -14,7 +14,10 @@ export const GUARD_FN = `(payload) => {
     return JSON.stringify(state && state.marker) === JSON.stringify(expected.marker);
   };
   if (!isFresh()) return { status: "stale" };
-  if (action.kind === "wait") return { status: "ok", before: cache.probe() };
+  if (action.kind === "wait") {
+    cache.acted = performance.now();
+    return { status: "ok", before: cache.probe() };
+  }
   const watch = () => {
     if (cache.unwatch) cache.unwatch();
     const schedule = window.setTimeout;

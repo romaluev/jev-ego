@@ -9,24 +9,40 @@ const PAGES = new Map([
   ["/", page("fixture.html")],
   ["/fixture.html", page("fixture.html")],
   ["/coverage.html", page("coverage.html")],
+  ["/late.html", page("late.html")],
 ]);
+// /late.html arrives late and parses slowly: headers after 300 ms, the body after <!--flush--> 600 ms later.
+const LATE = { arrive: 300, parse: 600 };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function startFixtureServer(port = 8766, path = "/fixture.html?scenario=travel") {
   return new Promise((resolve, reject) => {
-    const server = createServer((request, response) => {
+    const server = createServer(async (request, response) => {
       const host = request.headers.host ?? "";
       if (!host.startsWith("127.0.0.1") && !host.startsWith("localhost")) {
         response.writeHead(403);
         response.end("Local fixture only");
         return;
       }
-      const body = PAGES.get(new URL(request.url ?? "/", `http://${host}`).pathname);
+      const name = new URL(request.url ?? "/", `http://${host}`).pathname;
+      const body = PAGES.get(name);
       if (!body) {
         response.writeHead(404);
         response.end("Not found");
         return;
       }
+      const late = name === "/late.html";
+      if (late) {
+        await sleep(LATE.arrive);
+      }
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      if (late) {
+        const [head, rest] = body.toString().split("<!--flush-->");
+        response.write(head);
+        await sleep(LATE.parse);
+        response.end(rest);
+        return;
+      }
       response.end(body);
     });
     server.on("error", (error) => {

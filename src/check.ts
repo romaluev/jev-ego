@@ -256,6 +256,52 @@ const CASES: Array<[string, (check: Check) => Promise<void>]> = [
       need(await check.page(`state.c18 === 1`), "the button did not receive one trusted click");
     },
   ],
+  [
+    "a link to a page that arrives late and parses slowly returns that page's whole table",
+    async (check) => {
+      const result = await click(check, "Open the late page");
+      need(result.page.url.endsWith("/late.html"), `act returned ${result.page.url}`);
+      for (const label of ["Arrived early", "Arrived late", "Ready handler"]) {
+        need(result.elements.some((item) => item.label === label), `the act's table lacks "${label}"`);
+      }
+      need(result.history.at(-1)?.outcome === "navigated", `outcome is ${result.history.at(-1)?.outcome}`);
+    },
+  ],
+  [
+    "a click whose navigation starts 20 ms later clicks once and returns the new page's table",
+    async (check) => {
+      await check.session.goto(check.url);
+      await check.page(`(sessionStorage.removeItem('c20'), true)`);
+      const result = await click(check, "Leave after a beat");
+      need(result.page.url.endsWith("/fixture.html?scenario=travel"), `act returned ${result.page.url}`);
+      need(result.elements.some((item) => item.label === "Destination"), "act did not return the hotel table");
+      need(result.history.at(-1)?.outcome === "navigated", `outcome is ${result.history.at(-1)?.outcome}`);
+      need((await check.page(`sessionStorage.c20`)) === "1", "the button was not clicked exactly once");
+    },
+  ],
+  [
+    "WAIT returns soon after content a click scheduled 1.2 s later appears",
+    async (check) => {
+      await check.session.goto(check.url);
+      await click(check, "Load slowly");
+      const started = performance.now();
+      const result = await check.act("WAIT");
+      const elapsed = Math.round(performance.now() - started);
+      need(result.elements.some((item) => item.label === "Slow item"), "the WAIT's table lacks the new button");
+      need(elapsed < 2000, `WAIT took ${elapsed} ms`);
+      need(result.history.at(-1)?.outcome === "changed", `outcome is ${result.history.at(-1)?.outcome}`);
+    },
+  ],
+  [
+    "WAIT on a page that does not change returns at its 3 s cap",
+    async (check) => {
+      const started = performance.now();
+      const result = await check.act("WAIT");
+      const elapsed = Math.round(performance.now() - started);
+      need(elapsed >= 2900 && elapsed < 4000, `WAIT took ${elapsed} ms`);
+      need(result.history.at(-1)?.outcome === "unchanged", `outcome is ${result.history.at(-1)?.outcome}`);
+    },
+  ],
 ];
 
 export async function runCheck(url: string, profileId: string): Promise<boolean> {

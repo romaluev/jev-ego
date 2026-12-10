@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 
-import { actWithCdp, fingerprint, observeWithCdp, StalePage } from "../src/browser.js";
+import { actWithCdp, EgoBrowser, fingerprint, observeWithCdp, StalePage } from "../src/browser.js";
 import { page } from "./helpers.js";
 
 test("observation is one atomic browser read", async () => {
@@ -128,4 +128,64 @@ test("TYPE_TEXT without a value touches nothing", async () => {
     /nothing typed/,
   );
   expect(cdp).not.toHaveBeenCalled();
+});
+
+const go = { id: "e3", kind: "click", node: 20, label: "Go" } as const;
+const navigated = () => new Error("Inspected target navigated or closed");
+
+test("a read cut short by a navigation is read again on the new document", async () => {
+  const next = { ...page(), url: "https://example.test/next" };
+  const cdp = vi.fn().mockRejectedValueOnce(navigated()).mockResolvedValueOnce({ result: { value: next } });
+  await expect(observeWithCdp(cdp, { afterInput: go })).resolves.toMatchObject({ url: "https://example.test/next" });
+  expect(cdp).toHaveBeenCalledTimes(2);
+  expect(cdp.mock.calls[1]).toEqual(cdp.mock.calls[0]);
+});
+
+test("a read that fails for another reason, or navigates twice, is not read again", async () => {
+  const dialog = vi.fn().mockRejectedValue(new Error("a JavaScript alert dialog opened"));
+  await expect(observeWithCdp(dialog, { afterInput: go })).rejects.toThrow(/alert/);
+  expect(dialog).toHaveBeenCalledTimes(1);
+  const twice = vi.fn().mockRejectedValue(navigated());
+  await expect(observeWithCdp(twice, { afterInput: go })).rejects.toThrow(/navigated/);
+  expect(twice).toHaveBeenCalledTimes(2);
+});
+
+test("a click cut short by a navigation is never pressed again", async () => {
+  const cdp = vi
+    .fn()
+    .mockResolvedValueOnce({ result: { value: { status: "ok", x: 1, y: 2 } } })
+    .mockRejectedValueOnce(navigated());
+  await expect(actWithCdp(cdp, go, page())).rejects.toThrow(/navigated/);
+  expect(cdp.mock.calls.map((call) => call[0])).toEqual(["Runtime.evaluate", "Input.dispatchMouseEvent"]);
+});
+
+test("WAIT sends only the freshness guard and does not sleep in Node", async () => {
+  const before = { url: "https://example.test/", doc: 1, changes: 3, scroll: 0 };
+  const cdp = vi.fn().mockResolvedValue({ result: { value: { status: "ok", before } } });
+  vi.useFakeTimers();
+  try {
+    await expect(actWithCdp(cdp, { id: "wait", kind: "wait", label: "Wait" }, page())).resolves.toEqual({
+      executed: "wait",
+      before,
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(cdp.mock.calls.map((call) => call[0])).toEqual(["Runtime.evaluate"]);
+});
+
+test("the read after a WAIT waits in the page", async () => {
+  const cdp = vi.fn().mockResolvedValue({ result: { value: { ...page(), status: "ok" } } });
+  vi.stubGlobal("profiles", async () => []);
+  vi.stubGlobal("taskSpace", async () => ({ spaceId: 7, page: () => ({ cdp, goto: vi.fn() }), finish: vi.fn() }));
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    const browser = await EgoBrowser.open("https://example.test/", "Default");
+    await browser.act({ id: "wait", kind: "wait", label: "Wait" }, page());
+    await browser.observe();
+    expect(cdp.mock.calls.at(-1)?.[1]).toMatchObject({ awaitPromise: true });
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
 });
